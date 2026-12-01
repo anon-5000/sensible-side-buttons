@@ -73,6 +73,22 @@ static CGEventRef SBFMouseCallback(CGEventTapProxy proxy, CGEventType type, CGEv
     BOOL mouseDown = [[NSUserDefaults standardUserDefaults] boolForKey:@"SBFMouseDown"];
     BOOL swapButtons = [[NSUserDefaults standardUserDefaults] boolForKey:@"SBFSwapButtons"];
     
+    // user defined mappings win over the built-in back/forward handling
+    switch ([[ButtonMapper shared] resultForButton:(NSInteger)number isDown:down triggerOnMouseDown:mouseDown]) {
+        case MappingResultPassThrough:
+            return event;
+        case MappingResultSwallow:
+            return NULL;
+        case MappingResultSwipeBack:
+            SBFFakeSwipe(kTLInfoSwipeLeft);
+            return NULL;
+        case MappingResultSwipeForward:
+            SBFFakeSwipe(kTLInfoSwipeRight);
+            return NULL;
+        case MappingResultNone:
+            break;
+    }
+    
     if (number == (swapButtons ? 4 : 3)) {
         if ((mouseDown && down) || (!mouseDown && !down)) {
             SBFFakeSwipe(kTLInfoSwipeLeft);
@@ -103,6 +119,7 @@ typedef NS_ENUM(NSInteger, MenuItem) {
     MenuItemEnabledSeparator,
     MenuItemTriggerOnMouseDown,
     MenuItemSwapButtons,
+    MenuItemMappings,
     MenuItemOptionsSeparator,
     MenuItemStartupHide,
     MenuItemStartupHideInfo,
@@ -213,6 +230,10 @@ typedef NS_ENUM(NSInteger, MenuItem) {
         [menu addItem:swapItem];
         assert(menu.itemArray.count - 1 == MenuItemSwapButtons);
         
+        NSMenuItem* mappingsItem = [[NSMenuItem alloc] initWithTitle:@"Button Mappings…" action:@selector(mappings:) keyEquivalent:@","];
+        [menu addItem:mappingsItem];
+        assert(menu.itemArray.count - 1 == MenuItemMappings);
+        
         [menu addItem:[NSMenuItem separatorItem]];
         assert(menu.itemArray.count - 1 == MenuItemOptionsSeparator);
         
@@ -257,6 +278,22 @@ typedef NS_ENUM(NSInteger, MenuItem) {
         assert(menu.itemArray.count - 1 == MenuItemQuit);
         
         self.statusItem.menu = menu;
+    }
+    
+    // let the mappings window show whether the tap is running, and retry it once permissions are granted
+    {
+        __weak AppDelegate* weakSelf = self;
+        [ButtonMapper shared].tapStatus = ^BOOL{
+            AppDelegate* strongSelf = weakSelf;
+            return strongSelf.tap != NULL && CGEventTapIsEnabled(strongSelf.tap);
+        };
+        [ButtonMapper shared].tapRetry = ^{
+            AppDelegate* strongSelf = weakSelf;
+            if (strongSelf.tap == NULL) {
+                [strongSelf startTap:YES];
+                [strongSelf refreshSettings];
+            }
+        };
     }
     
     [self startTap:[[NSUserDefaults standardUserDefaults] boolForKey:@"SBFWasEnabled"]];
@@ -391,6 +428,10 @@ typedef NS_ENUM(NSInteger, MenuItem) {
 -(void) swapToggle:(id)sender {
     [[NSUserDefaults standardUserDefaults] setBool:![[NSUserDefaults standardUserDefaults] boolForKey:@"SBFSwapButtons"] forKey:@"SBFSwapButtons"];
     [self refreshSettings];
+}
+
+-(void) mappings:(id)sender {
+    [ButtonMapper showSettings];
 }
 
 -(void) donate:(id)sender {
